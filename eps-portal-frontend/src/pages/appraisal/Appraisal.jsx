@@ -10,6 +10,28 @@ import { AuditLog, Assignments, Settings, Teachers } from './AppraisalAdmin.jsx'
 
 const fmtDay = (d) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
+// Leadership view: one headline figure and a bar of how the counted student-assessments split into EE, ME and Below ME.
+function AchievementBar({ T, title = 'Combined student achievement' }) {
+  if (!T || !T.assessed) return null;
+  const ee = T.eePct ?? 0, me = T.mePct ?? 0, below = T.bmePct ?? 0;
+  const seg = (w, bg) => (w > 0 ? <div style={{ width: `${(T.assessed ? (w / (ee + me + below)) * 100 : 0)}%`, background: bg, minWidth: 2 }} /> : null);
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <div className="card-title">{title}</div>
+      <div style={{ fontSize: '2.2rem', fontWeight: 700, color: 'var(--green)', margin: '6px 0 2px' }}>{num(T.moaPct)}</div>
+      <div className="sec-sub" style={{ marginBottom: 12 }}>Students meeting or exceeding expectations ({T.assessed} student-assessments)</div>
+      <div role="img" aria-label={`EE ${num(ee)}, ME ${num(me)}, Below ME ${num(below)}`} style={{ display: 'flex', gap: 2, height: 20, borderRadius: 10, overflow: 'hidden', background: '#d1d5db' }}>
+        {seg(ee, '#16a34a')}{seg(me, '#3b82f6')}{seg(below, '#d1d5db')}
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, fontSize: '.9rem', fontWeight: 600 }}>
+        <span style={{ color: '#15803d' }}>EE: {num(ee)}</span>
+        <span style={{ color: '#2563eb' }}>ME: {num(me)}</span>
+        <span style={{ color: 'var(--muted, #6b7280)' }}>Below: {num(below)}</span>
+      </div>
+    </div>
+  );
+}
+
 // ── One teacher's appraisal report (Tables A to D) ───────────────────────────
 function TeacherReport({ url, snapshotId, teacherId, onBack }) {
   const flash = useFlash();
@@ -74,6 +96,8 @@ function TeacherReport({ url, snapshotId, teacherId, onBack }) {
             <div className="sec-sub" style={{ marginTop: 10 }}>Data status: <strong>Complete</strong> = every class-subject assigned to this teacher has all its required marks (SA and DT) and is counted. <strong>Provisional</strong> = some assigned class-subjects are left out of the totals because a required assessment has not been uploaded yet (the reason is shown in Table D); the descriptor covers only the counted ones. <strong>No data</strong> = nothing could be counted yet. <strong>Low sample</strong> = fewer than {S.minSample} student-assessments.</div>
             {d.lowSample && <div className="sec-sub" style={{ marginTop: 10 }}>Low sample: fewer than {S.minSample} student-assessments, so treat this descriptor with caution.</div>}
           </div>
+
+          <AchievementBar T={T} />
 
           <div className="card" style={{ marginBottom: 16 }}>
             <div className="card-title">A. Overall totals</div>
