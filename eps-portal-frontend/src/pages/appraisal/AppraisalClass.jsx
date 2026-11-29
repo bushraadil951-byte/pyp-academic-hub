@@ -63,7 +63,7 @@ export function Classification() {
           <div className="card-title">{title}{d.teacher ? ` — ${d.teacher.name}` : ''}</div>
           <p className="sec-sub" style={{ marginBottom: 10 }}>
             ME: {d.settings.meeting}% to below {d.settings.exceeding}% · EE: {d.settings.exceeding}% and above · ME % and EE % are out of the students assessed in that subject. “Overall” rows pool the sections of a grade.
-            {kind === 'APPRAISAL' && ' Each student’s score uses the appraisal weights; a student counts only when every required assessment has a mark.'}
+            {kind === 'APPRAISAL' && ' Each student’s score uses the appraisal weights; a student who missed one assessment is counted on the other.'}
           </p>
           <div className="table-wrap"><table style={{ fontSize: '.85rem' }}>
             <thead>
