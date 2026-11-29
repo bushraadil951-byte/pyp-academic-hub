@@ -107,13 +107,18 @@ export function scoreClassSubject(lookups, grade, section, subject, settings) {
     return { ...base, complete: false, hasData: types.some((t) => present[t]), reason: missing.length === types.length ? 'No results uploaded yet' : `${missing.join(', ')} not yet uploaded`, assessed: 0, excluded: 0 };
   }
   if (!counted.length) return { ...base, complete: false, hasData: true, reason: 'No student has all the required marks', assessed: 0, excluded: ids.length };
+  const n = counted.length;
   const bands = counted.map((c) => studentBand(c.score, settings));
   const ee = bands.filter((b) => b === 'EE').length, me = bands.filter((b) => b === 'ME').length, bme = bands.length - ee - me;
-  const n = counted.length;
   return {
     ...base, complete: true, hasData: true, reason: null,
     assessed: n, excluded: ids.length - n,
-    by: Object.fromEntries(types.map((t) => [t, { avg: round1(safeAvg(counted.map((c) => c.vals[t]))) }])),
+    // SA and DT on their own (same students as the combined figure): average and ME / EE / below counts for each.
+    by: Object.fromEntries(types.map((t) => {
+      const v = counted.map((c) => c.vals[t]);
+      const e = v.filter((x) => x >= settings.exceeding).length, m = v.filter((x) => x >= settings.meeting && x < settings.exceeding).length;
+      return [t, { avg: round1(safeAvg(v)), me: m, ee: e, bme: n - m - e, mePct: pctOf(m, n), eePct: pctOf(e, n), moaPct: pctOf(m + e, n) }];
+    })),
     scoreSum: counted.reduce((s, c) => s + c.score, 0),
     achievement: round1(safeAvg(counted.map((c) => c.score))),
     me, ee, bme, mePct: pctOf(me, n), eePct: pctOf(ee, n), bmePct: pctOf(bme, n), moaPct: pctOf(me + ee, n),
@@ -126,9 +131,16 @@ export function pool(rows, settings) {
   const c = rows.filter((r) => r.complete);
   const n = c.reduce((s, r) => s + r.assessed, 0);
   const me = c.reduce((s, r) => s + r.me, 0), ee = c.reduce((s, r) => s + r.ee, 0), bme = c.reduce((s, r) => s + r.bme, 0);
-  if (!n) return { assessed: 0, me: 0, ee: 0, bme: 0, mePct: null, eePct: null, bmePct: null, moaPct: null, achievement: null, band: null, rows: 0 };
+  if (!n) return { assessed: 0, me: 0, ee: 0, bme: 0, mePct: null, eePct: null, bmePct: null, moaPct: null, achievement: null, band: null, rows: 0, by: {} };
+  const by = {};
+  for (const t of ['SA', 'DT']) {
+    const L = c.filter((r) => r.by?.[t]);
+    if (!L.length) continue;
+    const a = L.reduce((s, r) => s + r.assessed, 0), m = L.reduce((s, r) => s + r.by[t].me, 0), e = L.reduce((s, r) => s + r.by[t].ee, 0);
+    by[t] = { assessed: a, me: m, ee: e, bme: a - m - e, mePct: pctOf(m, a), eePct: pctOf(e, a), moaPct: pctOf(m + e, a), avg: round1(L.reduce((s, r) => s + r.by[t].avg * r.assessed, 0) / a) };
+  }
   return {
-    assessed: n, me, ee, bme, rows: c.length,
+    assessed: n, me, ee, bme, rows: c.length, by,
     mePct: pctOf(me, n), eePct: pctOf(ee, n), bmePct: pctOf(bme, n), moaPct: pctOf(me + ee, n),
     achievement: round1(c.reduce((s, r) => s + r.scoreSum, 0) / n),
     band: bandOf(((me + ee) / n) * 100, settings),
