@@ -1,28 +1,34 @@
 // Teacher appraisal, worked out from student results. Pure functions (no database access) so the maths is easy to test.
 //
-// What counts, by grade:   Early Years (Nursery, KG-1, KG-2): SA        Grades 1-2: SA + DT        Grades 3-5: SA + DT + IBT
-// FA is not used. For one subject in one section, each assessment type gives an average % over the section's students;
-// the types are then combined using the weights the administrator sets (types with no results yet are left out and the
-// remaining weights are scaled up, and the row is marked as partial).
+// Rules (Teacher Performance Appraisal Module, v1):
+//   Early Years (Nursery, KG-1, KG-2): SA only (100%).   Grade 1 and above: SA + DT (default 50% / 50%, editable).   IBT is not used.
+//   Each student gets a weighted score from their own SA and DT. A student counts in a class-subject only if every required
+//   assessment has a mark. A class-subject is Complete only when every required assessment has been uploaded; otherwise it is
+//   left out of the totals and flagged Provisional.
+//   Student bands: below ME (under 60%), ME (60% to below 80%), EE (80% and above).
+//   A teacher's counts are pooled over all Complete class-subjects; the descriptor comes from the share of student-assessments at
+//   ME or above (ME+ %). Percentages are always worked out from raw counts and only rounded for display.
 import { collapseStrands } from './marksMath.js';
 import { round1, safeAvg } from './math.js';
 
 export const EY_GRADES = ['Nursery', 'KG-1', 'KG-2'];
 export const SUBJECTS = ['English', 'Hindi', 'Urdu', 'Maths', 'Science', 'ICT', 'Arts', 'PE', 'Islamic Studies'];
-export const HOME_ROOM = 'ALL';                                                                  // an assignment meaning "all subjects of this class"
-// weights: Grades 3-5 (SA, DT, IBT).  weights12: Grades 1-2 (SA, DT).  Early Years is always SA only (100%).
-export const DEFAULT_SETTINGS = { weights: { SA: 35, DT: 35, IBT: 30 }, weights12: { SA: 50, DT: 50 }, meeting: 60, exceeding: 80 };
-export const IBT_SUBJECTS = ['English', 'Maths', 'Science'];                                    // the only subjects with IBT, and only in Grades 3-5
+export const HOME_ROOM = 'ALL';                                   // legacy assignment meaning "every subject of this class not given to someone else"
+export const DEFAULT_SETTINGS = { weights12: { SA: 50, DT: 50 }, meeting: 60, exceeding: 80, descMeeting: 60, descExceeding: 80, minSample: 10 };
+export const BAND_LABELS = { EE: 'Exceeding Expectation', ME: 'Meeting Expectation', BME: 'Below Meeting Expectations' };
 
-export const typesFor = (grade, subject) => (EY_GRADES.includes(grade) ? ['SA'] : ['Grade 1', 'Grade 2'].includes(grade) ? ['SA', 'DT'] : IBT_SUBJECTS.includes(subject) ? ['SA', 'DT', 'IBT'] : ['SA', 'DT']);
-const weightsFor = (grade, settings) => (EY_GRADES.includes(grade) ? { SA: 100 } : ['Grade 1', 'Grade 2'].includes(grade) ? (settings.weights12 || DEFAULT_SETTINGS.weights12) : settings.weights);
-const IBT_NAME = { Maths: 'Mathematics' };               // the IBT mock tests call it Mathematics
+export const typesFor = (grade) => (EY_GRADES.includes(grade) ? ['SA'] : ['SA', 'DT']);
+export const weightsFor = (grade, settings) => (EY_GRADES.includes(grade) ? { SA: 100 } : (settings.weights12 || DEFAULT_SETTINGS.weights12));
+export const basisText = (grade, settings) => { const w = weightsFor(grade, settings); return typesFor(grade).map((t) => `${t} ${w[t]}%`).join(' + '); };
 
+// Descriptor for a share of student-assessments at ME or above.
 export function bandOf(pct, settings) {
   if (pct === null || pct === undefined) return null;
-  return pct >= settings.exceeding ? 'EE' : pct >= settings.meeting ? 'ME' : 'BME';
+  const meeting = settings.descMeeting ?? settings.meeting, exceeding = settings.descExceeding ?? settings.exceeding;
+  return pct >= exceeding ? 'EE' : pct >= meeting ? 'ME' : 'BME';
 }
-export const BAND_LABELS = { EE: 'Exceeding Expectation', ME: 'Meeting Expectation', BME: 'Below Meeting Expectations' };
+// Band for one student's own weighted score.
+export const studentBand = (score, settings) => (score >= settings.exceeding ? 'EE' : score >= settings.meeting ? 'ME' : 'BME');
 
 // students: [{ id, grade, section }]    sheets: lean MarkSheet docs (kind SA / DT)
 // tests: [{ id, subject }]              results: [{ student, test, percent }]
@@ -75,114 +81,114 @@ export function buildLookups({ students, sheets, tests, results }) {
   return { roster, marks, ibt, byNum };
 }
 
-// One subject, one section: average % per assessment type, and the combined (weighted) figure.
-export function scoreSubject(lookups, grade, section, subject, settings) {
+const avg = (a) => (a && a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const pctOf = (n, d) => (d > 0 ? round1((n / d) * 100) : null);
+
+// ── One class and subject ────────────────────────────────────────────────────
+// Returns the counts and averages for the students who have every required mark. When a required assessment has not been
+// uploaded for the class, the row is not Complete and carries a reason instead of counts.
+export function scoreClassSubject(lookups, grade, section, subject, settings) {
   const ids = lookups.roster.get(`${grade}|${section}`) || [];
-  const types = typesFor(grade, subject);
+  const types = typesFor(grade);
   const W = weightsFor(grade, settings);
-  const by = {};
-  for (const type of types) {
-    const vals = [];
-    for (const id of ids) {
-      const list = type === 'IBT' ? lookups.ibt.get(id)?.get(IBT_NAME[subject] || subject) : lookups.marks.get(id)?.get(`${type}|${subject}`);
-      if (list) vals.push(...list);
+  const present = Object.fromEntries(types.map((t) => [t, false]));
+  const counted = [];
+  for (const id of ids) {
+    const vals = {};
+    for (const t of types) { const v = avg(lookups.marks.get(id)?.get(`${t}|${subject}`)); if (v !== null) { vals[t] = v; present[t] = true; } }
+    if (types.every((t) => vals[t] !== undefined)) {
+      const w = types.map((t) => Math.max(0, Number(W[t]) || 0)), tot = w.reduce((a, b) => a + b, 0);
+      counted.push({ vals, score: tot > 0 ? types.reduce((s, t, i) => s + vals[t] * w[i], 0) / tot : avg(types.map((t) => vals[t])) });
     }
-    by[type] = vals.length ? { avg: round1(safeAvg(vals)), n: vals.length } : null;
   }
-  const have = types.filter((t) => by[t]);
-  let combined = null;
-  if (have.length) {
-    const w = have.map((t) => Math.max(0, Number(W[t]) || 0));
-    const total = w.reduce((a, b) => a + b, 0);
-    combined = round1(total > 0 ? have.reduce((s, t, i) => s + by[t].avg * w[i], 0) / total : safeAvg(have.map((t) => by[t].avg)));
+  const missing = types.filter((t) => !present[t]);
+  const base = { roster: ids.length, types, missing, basis: basisText(grade, settings) };
+  if (missing.length) {
+    return { ...base, complete: false, hasData: types.some((t) => present[t]), reason: missing.length === types.length ? 'No results uploaded yet' : `${missing.join(', ')} not yet uploaded`, assessed: 0, excluded: 0 };
   }
-  return { students: ids.length, types, by, combined, missing: types.filter((t) => !by[t]), band: bandOf(combined, settings) };
+  if (!counted.length) return { ...base, complete: false, hasData: true, reason: 'No student has all the required marks', assessed: 0, excluded: ids.length };
+  const bands = counted.map((c) => studentBand(c.score, settings));
+  const ee = bands.filter((b) => b === 'EE').length, me = bands.filter((b) => b === 'ME').length, bme = bands.length - ee - me;
+  const n = counted.length;
+  return {
+    ...base, complete: true, hasData: true, reason: null,
+    assessed: n, excluded: ids.length - n,
+    by: Object.fromEntries(types.map((t) => [t, { avg: round1(safeAvg(counted.map((c) => c.vals[t]))) }])),
+    scoreSum: counted.reduce((s, c) => s + c.score, 0),
+    achievement: round1(safeAvg(counted.map((c) => c.score))),
+    me, ee, bme, mePct: pctOf(me, n), eePct: pctOf(ee, n), bmePct: pctOf(bme, n), moaPct: pctOf(me + ee, n),
+    band: bandOf(((me + ee) / n) * 100, settings),                                   // from the raw share, never from a rounded one
+  };
 }
 
+// Adds up the counts of Complete rows. Percentages come from the pooled counts.
+export function pool(rows, settings) {
+  const c = rows.filter((r) => r.complete);
+  const n = c.reduce((s, r) => s + r.assessed, 0);
+  const me = c.reduce((s, r) => s + r.me, 0), ee = c.reduce((s, r) => s + r.ee, 0), bme = c.reduce((s, r) => s + r.bme, 0);
+  if (!n) return { assessed: 0, me: 0, ee: 0, bme: 0, mePct: null, eePct: null, bmePct: null, moaPct: null, achievement: null, band: null, rows: 0 };
+  return {
+    assessed: n, me, ee, bme, rows: c.length,
+    mePct: pctOf(me, n), eePct: pctOf(ee, n), bmePct: pctOf(bme, n), moaPct: pctOf(me + ee, n),
+    achievement: round1(c.reduce((s, r) => s + r.scoreSum, 0) / n),
+    band: bandOf(((me + ee) / n) * 100, settings),
+  };
+}
+
+const gradeNo = (g) => (EY_GRADES.includes(g) ? EY_GRADES.indexOf(g) - 10 : parseInt(String(g).replace(/\D/g, ''), 10) || 99);
+const byClass = (x, y) => gradeNo(x.grade) - gradeNo(y.grade) || x.section.localeCompare(y.section) || (x.subject || '').localeCompare(y.subject || '');
+const group = (rows, keyFn, mk) => { const m = new Map(); for (const r of rows) { const k = keyFn(r); if (!m.has(k)) m.set(k, { ...mk(r), list: [] }); m.get(k).list.push(r); } return [...m.values()]; };
+
 // assignments: [{ teacher, grade, section, subject }] for everyone (needed to know which subjects a home room teacher does NOT teach)
-// Returns { [teacherId]: { rows, sections, overall, band } }
+// Returns { [teacherId]: { rows, sections, subjects, totals, assigned, counted, status, lowSample, band } }
 export function computeAppraisals({ assignments, lookups, settings }) {
-  const explicit = new Map();                                              // 'grade|section' -> Set of subjects given to someone
+  const explicit = new Map();
   for (const a of assignments) {
     if (a.subject === HOME_ROOM) continue;
     const k = `${a.grade}|${a.section}`;
     if (!explicit.has(k)) explicit.set(k, new Set());
     explicit.get(k).add(a.subject);
   }
-
   const out = {};
   for (const a of assignments) {
     const t = (out[a.teacher] ??= { rows: [] });
-    const homeRoom = a.subject === HOME_ROOM;
+    const legacyAll = a.subject === HOME_ROOM;
     let subjects = [a.subject];
-    if (homeRoom) {
-      // Every subject that has results in this class, except the ones an assigned subject teacher takes.
+    if (legacyAll) {
       const taken = explicit.get(`${a.grade}|${a.section}`) || new Set();
-      subjects = SUBJECTS.filter((s) => !taken.has(s) && scoreSubject(lookups, a.grade, a.section, s, settings).combined !== null);
-      if (!subjects.length) t.rows.push({ grade: a.grade, section: a.section, subject: 'All subjects', role: 'Home room teacher (HRT)', ...scoreSubject(lookups, a.grade, a.section, '-', settings) });
+      subjects = SUBJECTS.filter((s) => !taken.has(s) && scoreClassSubject(lookups, a.grade, a.section, s, settings).hasData);
+      if (!subjects.length) t.rows.push({ grade: a.grade, section: a.section, subject: 'All subjects', complete: false, reason: 'No results uploaded yet', assessed: 0, types: typesFor(a.grade), missing: typesFor(a.grade) });
     }
-    for (const subject of subjects) {
-      const sc = scoreSubject(lookups, a.grade, a.section, subject, settings);
-      const cls = classify(studentPercents(lookups, a.grade, a.section, subject, { kind: 'APPRAISAL', settings }), settings);
-      // The descriptor follows the share of students at ME or above, not the average mark.
-      t.rows.push({ grade: a.grade, section: a.section, subject, role: homeRoom ? 'Home room teacher (HRT)' : 'Subject teacher', ...sc, cls, band: cls ? bandOf(cls.moa, settings) : null });
-    }
+    for (const subject of subjects) t.rows.push({ grade: a.grade, section: a.section, subject, ...scoreClassSubject(lookups, a.grade, a.section, subject, settings) });
   }
-
   for (const t of Object.values(out)) {
-    t.rows.sort((x, y) => x.grade.localeCompare(y.grade, 'en', { numeric: true }) || x.section.localeCompare(y.section) || x.subject.localeCompare(y.subject));
-    const groups = new Map();
-    for (const r of t.rows) {
-      const k = `${r.grade}|${r.section}`;
-      if (!groups.has(k)) groups.set(k, { grade: r.grade, section: r.section, students: r.students, vals: [], moas: [], me: 0, ee: 0, bme: 0, assessed: 0 });
-      const g = groups.get(k);
-      if (r.combined !== null) g.vals.push(r.combined);
-      if (r.cls) { g.moas.push(r.cls.moa); g.me += r.cls.me; g.ee += r.cls.ee; g.bme += r.cls.bme; g.assessed += r.cls.assessed; }
-    }
-    t.sections = [...groups.values()].map(({ vals, moas, ...g }) => { const combined = vals.length ? round1(safeAvg(vals)) : null; const moa = moas.length ? round1(safeAvg(moas)) : null; return { ...g, subjects: vals.length, combined, moa, band: bandOf(moa, settings) }; });
-
-    // Each subject across all the classes this teacher teaches it in (counts added up, % out of students assessed).
-    const subs = new Map();
-    for (const r of t.rows) {
-      if (!r.cls) continue;
-      if (!subs.has(r.subject)) subs.set(r.subject, { subject: r.subject, classes: [], vals: [], me: 0, ee: 0, bme: 0, assessed: 0 });
-      const x = subs.get(r.subject);
-      x.classes.push(`${r.grade} ${r.section}`); if (r.combined !== null) x.vals.push(r.combined);
-      x.me += r.cls.me; x.ee += r.cls.ee; x.bme += r.cls.bme; x.assessed += r.cls.assessed;
-    }
-    t.subjects = [...subs.values()].map(({ vals, ...x }) => {
-      const moa = round1(((x.me + x.ee) / x.assessed) * 100);
-      return { ...x, achievement: vals.length ? round1(safeAvg(vals)) : null, mePct: round1((x.me / x.assessed) * 100), eePct: round1((x.ee / x.assessed) * 100), moa, band: bandOf(moa, settings) };
-    });
-
-    // Final: totals, the average of the per-class-subject percentages, and the descriptor taken from that average.
-    const withCls = t.rows.filter((r) => r.cls);
-    const all = t.rows.filter((r) => r.combined !== null).map((r) => r.combined);
-    t.overall = all.length ? round1(safeAvg(all)) : null;                                    // Student Achievement
-    t.totals = { assessed: 0, me: 0, ee: 0, bme: 0 };
-    for (const r of withCls) for (const k of Object.keys(t.totals)) t.totals[k] += r.cls[k];
-    t.avgMePct = withCls.length ? round1(safeAvg(withCls.map((r) => r.cls.mePct))) : null;
-    t.avgEePct = withCls.length ? round1(safeAvg(withCls.map((r) => r.cls.eePct))) : null;
-    t.avgMoa = withCls.length ? round1(safeAvg(withCls.map((r) => r.cls.moa))) : null;      // ME % + EE %
-    t.band = bandOf(t.avgMoa, settings);                                                    // Teacher Performance Descriptor
-    t.counted = withCls.length;
+    t.rows.sort(byClass);
+    t.assigned = t.rows.length;
+    t.totals = pool(t.rows, settings);
+    t.counted = t.totals.rows;
+    t.sections = group(t.rows, (r) => `${r.grade}|${r.section}`, (r) => ({ grade: r.grade, section: r.section }))
+      .map(({ list, ...g }) => ({ ...g, subjects: list.length, ...pool(list, settings) })).sort(byClass);
+    t.subjects = group(t.rows, (r) => r.subject, (r) => ({ subject: r.subject }))
+      .map(({ list, ...g }) => ({ ...g, classes: list.map((r) => `${r.grade} ${r.section}`), counted: list.filter((r) => r.complete).length, ...pool(list, settings) }))
+      .sort((x, y) => x.subject.localeCompare(y.subject));
+    t.excluded = t.rows.filter((r) => !r.complete).map((r) => ({ grade: r.grade, section: r.section, subject: r.subject, reason: r.reason }));
+    t.lowSample = t.counted > 0 && t.totals.assessed < (settings.minSample ?? 10);
+    t.status = t.assigned === 0 ? 'NO_LOAD' : t.counted === 0 ? 'NO_DATA' : t.counted < t.assigned ? 'PROVISIONAL' : 'COMPLETE';
+    t.band = t.totals.band;
   }
   return out;
 }
 
-
 // ── Performance classification (ME / EE counts per class and subject) ────────
 export const CLASS_SUBJECTS = ['English', 'Hindi', 'Maths', 'Science', 'Urdu', 'ICT'];           // Science is shown as UOI
-const avg = (a) => (a && a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 
 // One percentage per student who has results in this subject.
 //   kind 'DT' | 'SA'  -> the student's average over the chosen numbered assessment (number 'all' = every one, averaged)
-//   kind 'APPRAISAL'  -> the student's own weighted score using the appraisal rules (SA / DT / IBT and their weights)
+//   kind 'APPRAISAL'  -> the student's weighted score; only students with every required assessment are counted
 export function studentPercents(lookups, grade, section, subject, { kind, number = 'all', settings }) {
   const ids = lookups.roster.get(`${grade}|${section}`) || [];
   const out = [];
   const typeAvg = (id, type) => {
-    if (type === 'IBT') return avg(lookups.ibt.get(id)?.get(IBT_NAME[subject] || subject));
     const key = `${type}|${subject}`;
     if (type === kind && number !== 'all') { const v = lookups.byNum.get(id)?.get(key)?.get(String(number)); return v === undefined ? null : v; }
     return avg(lookups.marks.get(id)?.get(key));
@@ -193,58 +199,62 @@ export function studentPercents(lookups, grade, section, subject, { kind, number
       const v = typeAvg(id, kind);
       if (v !== null) out.push(v);
     } else {
-      const types = typesFor(grade, subject), W = weightsFor(grade, settings);
-      const have = types.map((t) => [t, typeAvg(id, t)]).filter(([, v]) => v !== null);
-      if (!have.length) continue;
-      const w = have.map(([t]) => Math.max(0, Number(W[t]) || 0));
-      const tot = w.reduce((a, b) => a + b, 0);
-      out.push(tot > 0 ? have.reduce((sum, [, v], i) => sum + v * w[i], 0) / tot : avg(have.map(([, v]) => v)));
+      const types = typesFor(grade), W = weightsFor(grade, settings);
+      const vals = types.map((t) => typeAvg(id, t));
+      if (vals.some((v) => v === null)) continue;
+      const w = types.map((t) => Math.max(0, Number(W[t]) || 0)), tot = w.reduce((a, b) => a + b, 0);
+      out.push(tot > 0 ? vals.reduce((sum, v, i) => sum + v * w[i], 0) / tot : avg(vals));
     }
   }
   return out;
 }
 
-// Counts and shares for one class-subject: ME, EE and below, plus the share at ME or above (moa).
-function classify(vals, settings) {
+function cellOf(vals, settings) {
   const n = vals.length;
   if (!n) return null;
   const ee = vals.filter((v) => v >= settings.exceeding).length;
   const me = vals.filter((v) => v >= settings.meeting && v < settings.exceeding).length;
-  const bme = n - ee - me;
-  return { assessed: n, me, ee, bme, mePct: round1((me / n) * 100), eePct: round1((ee / n) * 100), bmePct: round1((bme / n) * 100), moa: round1(((me + ee) / n) * 100) };
+  return { assessed: n, me, ee, bme: n - me - ee };
 }
-const cell = (vals, settings) => {
-  const n = vals.length;
-  if (!n) return null;
-  const ee = vals.filter((v) => v >= settings.exceeding).length;
-  const me = vals.filter((v) => v >= settings.meeting && v < settings.exceeding).length;
-  return { assessed: n, me, mePct: round1((me / n) * 100), ee, eePct: round1((ee / n) * 100) };
-};
-const gradeNo = (g) => (EY_GRADES.includes(g) ? EY_GRADES.indexOf(g) - 10 : parseInt(String(g).replace(/\D/g, ''), 10) || 99);
+const withPct = (c) => (c ? { ...c, mePct: pctOf(c.me, c.assessed), eePct: pctOf(c.ee, c.assessed), moaPct: pctOf(c.me + c.ee, c.assessed) } : null);
 
 // allowed: null (whole school) or Set of 'grade|section|subject' (one teacher's own subjects and classes)
+// Rows are one per section, with a pooled "Overall" row after each grade; `total` pools every section, `average` is the mean of section %.
 export function classificationReport({ lookups, settings, kind, number, allowed = null }) {
   const classes = [...lookups.roster.keys()].map((k) => { const [grade, section] = k.split('|'); return { grade, section, students: lookups.roster.get(k).length }; })
     .filter((c) => !(kind === 'DT' && EY_GRADES.includes(c.grade)))
-    .sort((a, b) => gradeNo(a.grade) - gradeNo(b.grade) || a.section.localeCompare(b.section));
+    .sort(byClass);
   const rows = [];
   const acc = Object.fromEntries(CLASS_SUBJECTS.map((s) => [s, { assessed: 0, me: 0, ee: 0, mes: [], ees: [] }]));
+  const emptyAcc = () => Object.fromEntries(CLASS_SUBJECTS.map((s) => [s, { assessed: 0, me: 0, ee: 0 }]));
+  let gradeAcc = null, gradeName = null, gradeStudents = 0;
+  const flush = () => {
+    if (gradeAcc && gradeName) {
+      const cells = Object.fromEntries(CLASS_SUBJECTS.map((s) => [s, gradeAcc[s].assessed ? withPct({ ...gradeAcc[s], bme: gradeAcc[s].assessed - gradeAcc[s].me - gradeAcc[s].ee }) : null]));
+      if (CLASS_SUBJECTS.some((s) => cells[s])) rows.push({ grade: gradeName, section: 'Overall', students: gradeStudents, overall: true, basis: kind === 'APPRAISAL' ? basisText(gradeName, settings) : kind, cells });
+    }
+  };
   for (const c of classes) {
     const cells = {};
     let any = false;
     for (const sub of CLASS_SUBJECTS) {
       if (allowed && !allowed.has(`${c.grade}|${c.section}|${sub}`)) { cells[sub] = null; continue; }
-      const x = cell(studentPercents(lookups, c.grade, c.section, sub, { kind, number, settings }), settings);
+      const x = withPct(cellOf(studentPercents(lookups, c.grade, c.section, sub, { kind, number, settings }), settings));
       cells[sub] = x;
       if (x) { any = true; const a = acc[sub]; a.assessed += x.assessed; a.me += x.me; a.ee += x.ee; a.mes.push(x.mePct); a.ees.push(x.eePct); }
     }
-    if (any) rows.push({ ...c, cells });
+    if (!any) continue;
+    if (c.grade !== gradeName) { flush(); gradeName = c.grade; gradeAcc = emptyAcc(); gradeStudents = 0; }
+    for (const sub of CLASS_SUBJECTS) if (cells[sub]) { gradeAcc[sub].assessed += cells[sub].assessed; gradeAcc[sub].me += cells[sub].me; gradeAcc[sub].ee += cells[sub].ee; }
+    gradeStudents += c.students;
+    rows.push({ ...c, basis: kind === 'APPRAISAL' ? basisText(c.grade, settings) : kind, cells });
   }
+  flush();
   const total = {}, average = {};
   for (const sub of CLASS_SUBJECTS) {
     const a = acc[sub];
-    total[sub] = a.assessed ? { assessed: a.assessed, me: a.me, mePct: round1((a.me / a.assessed) * 100), ee: a.ee, eePct: round1((a.ee / a.assessed) * 100) } : null;
+    total[sub] = a.assessed ? withPct({ assessed: a.assessed, me: a.me, ee: a.ee, bme: a.assessed - a.me - a.ee }) : null;
     average[sub] = a.mes.length ? { mePct: round1(safeAvg(a.mes)), eePct: round1(safeAvg(a.ees)) } : null;
   }
-  return { subjects: CLASS_SUBJECTS, rows, total, average, totalStudents: rows.reduce((n, r) => n + r.students, 0) };
+  return { subjects: CLASS_SUBJECTS, rows, total, average, totalStudents: rows.filter((r) => !r.overall).reduce((n, r) => n + r.students, 0) };
 }
