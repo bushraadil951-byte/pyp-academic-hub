@@ -1,3 +1,4 @@
+
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 
 :root{
@@ -178,4 +179,98 @@ tr:hover td{background:#fafbfc}
 @media(max-width:600px){
   .stat-grid{grid-template-columns:1fr}
   .form-row,.form-row-3{grid-template-columns:1fr}
+}
+
+/* ===================== COLLAPSIBLE SIDEBAR ===================== */
+
+/* Smooth transitions */
+.sidebar {
+  transition: width .25s ease;
+}
+
+.main {
+  transition: margin-left .25s ease;
+}
+
+/* Arrow toggle */
+.sidebar-toggle {
+  position: absolute;
+  top: 14px;
+  right: 10px;
+  z-index: 110;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: #fff;
+  color: var(--ink3);
+  box-shadow: var(--shadow);
+  transition: all .2s ease;
+}
+
+.sidebar-toggle:hover {
+  background: var(--brand-l);
+  color: var(--brand);
+  border-color: var(--brand);
+}
+
+/* Collapsed desktop sidebar */
+.app.sidebar-collapsed .sidebar {
+  width: 76px;
+}
+
+.app.sidebar-collapsed .main {
+  margin-left: 76px;
+}
+
+.app.sidebar-collapsed .sidebar-logo > *:not(.sidebar-eps-logo),
+.app.sidebar-collapsed .nav-section,
+.app.sidebar-collapsed .nav-link span,
+.app.sidebar-collapsed .sidebar-userinfo,
+.app.sidebar-collapsed .btn-signout {
+  display: none;
+}
+
+/* Collapsed logo */
+.app.sidebar-collapsed .sidebar-logo {
+  padding: 52px 8px 16px;
+  text-align: center;
+}
+
+.app.sidebar-collapsed .sidebar-eps-logo {
+  height: 38px;
+  width: 100%;
+  object-fit: contain;
+  margin: 0 auto;
+}
+
+/* Center navigation icons */
+.app.sidebar-collapsed .sidebar-nav {
+  padding: 8px;
+}
+
+.app.sidebar-collapsed .nav-link {
+  justify-content: center;
+  padding: 11px 0;
+  gap: 0;
+}
+
+.app.sidebar-collapsed .nav-link.active::before {
+  left: -8px;
+}
+
+/* Collapsed footer */
+.app.sidebar-collapsed .sidebar-footer {
+  justify-content: center;
+  padding: 14px 8px;
+}
+
+/* Mobile: retain existing icon-only sidebar */
+@media(max-width:900px) {
+  .sidebar-toggle {
+    display: none;
+  }
 }
