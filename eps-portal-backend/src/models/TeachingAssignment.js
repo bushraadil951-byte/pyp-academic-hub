@@ -9,6 +9,8 @@ const teachingAssignmentSchema = new mongoose.Schema({
   section: { type: String, required: true },
   subject: { type: String, required: true },
   academicYear: { type: String, required: true },
+  startDate: { type: String, default: '' },   // optional (YYYY-MM-DD), for mid-year changes
+  endDate: { type: String, default: '' },
 }, { timestamps: { createdAt: 'created', updatedAt: false } });
 
 // A subject in a class has one teacher, and a class has one home room teacher.
