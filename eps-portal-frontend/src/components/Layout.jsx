@@ -1,7 +1,10 @@
+
+import { useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import {
   Home, GraduationCap, Users, TrendingUp, BarChart3, ClipboardList,
   FileCheck, Sprout, BookOpen, Target, LogOut, ArrowLeft,
+  PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../auth.jsx';
 import { ROLES, ROLE_LABELS } from '../constants.js';
@@ -34,13 +37,29 @@ const NAV = {
 export default function Layout({ title = 'Academic Hub', back }) {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
+
+  const [collapsed, setCollapsed] = useState(false);
+
   const sections = NAV[user.role] || [];
   const active = (to) => (to === '/portal' ? pathname === '/portal' : pathname.startsWith(to));
   const initial = (user.name || '?').trim().charAt(0).toUpperCase();
 
   return (
-    <div className="app">
+    <div className={`app ${collapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className="sidebar">
+
+        <button
+          className="sidebar-toggle"
+          onClick={() => setCollapsed(!collapsed)}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          type="button"
+        >
+          {collapsed
+            ? <PanelLeftOpen size={18} />
+            : <PanelLeftClose size={18} />}
+        </button>
+
         <div className="sidebar-logo">
           <img src="/eps-logo.png" className="sidebar-eps-logo" alt="Eastern Public School" />
           <div className="sidebar-hub">PYP Academic Hub</div>
@@ -52,7 +71,12 @@ export default function Layout({ title = 'Academic Hub', back }) {
             <div key={label}>
               <div className="nav-section">{label}</div>
               {links.map(([to, Icon, text]) => (
-                <Link key={to} to={to} className={`nav-link ${active(to) ? 'active' : ''}`}>
+                <Link
+                  key={to}
+                  to={to}
+                  className={`nav-link ${active(to) ? 'active' : ''}`}
+                  title={collapsed ? text : undefined}
+                >
                   <Icon className="nav-icon" size={18} strokeWidth={1.75} />
                   <span>{text}</span>
                 </Link>
