@@ -32,14 +32,15 @@ function TeacherReport({ url, snapshotId, teacherId, onBack }) {
     ['Teacher Performance Appraisal', d.teacher.name, (d.teacher.designations || []).map((x) => x.name).join('; '), d.academicYear],
     ['Basis', d.basis, 'Report date', d.reportDate], [],
     ['Teacher Performance Descriptor', d.band ? L[d.band] : '', 'Students at ME or above', T.moaPct ?? '', 'Student Achievement', T.achievement ?? '', 'Student-assessments counted', T.assessed, 'Class-subjects counted', `${d.counted} of ${d.assigned}`, 'Data status', d.status], [],
-    ['Table A. Overall totals'], ['Student-assessments', 'ME', 'ME %', 'EE', 'EE %', 'Below ME', 'Below ME %', 'ME+ %'],
-    [T.assessed, T.me, T.mePct ?? '', T.ee, T.eePct ?? '', T.bme, T.bmePct ?? '', T.moaPct ?? ''], [],
+    ['Table A. Overall totals'], ['Based on', 'Student-assessments', 'ME', 'ME %', 'EE', 'EE %', 'Below ME', 'Below ME %', 'ME+ %'],
+    ...['SA', 'DT'].filter((k) => T.by?.[k]).map((k) => [`${k} only`, T.by[k].assessed, T.by[k].me, T.by[k].mePct ?? '', T.by[k].ee, T.by[k].eePct ?? '', T.by[k].bme, '', T.by[k].moaPct ?? '']),
+    ['Combined (final)', T.assessed, T.me, T.mePct ?? '', T.ee, T.eePct ?? '', T.bme, T.bmePct ?? '', T.moaPct ?? ''], [],
     ['Table B. Subject summary'], ['Subject', 'Classes', 'Assessed', 'ME', 'ME %', 'EE', 'EE %', 'Below ME', 'ME+ %', 'Student Achievement', 'Descriptor'],
     ...d.subjects.map((x) => [x.subject, x.classes.join('; '), x.assessed, x.me, x.mePct ?? '', x.ee, x.eePct ?? '', x.bme, x.moaPct ?? '', x.achievement ?? '', x.band ? L[x.band] : '']), [],
     ['Table C. Section summary'], ['Class', 'Assessed', 'ME', 'EE', 'Below ME', 'ME+ %', 'Student Achievement', 'Descriptor'],
     ...d.sections.map((x) => [`${x.grade} ${x.section}`, x.assessed, x.me, x.ee, x.bme, x.moaPct ?? '', x.achievement ?? '', x.band ? L[x.band] : '']), [],
-    ['Table D. Class-subject detail'], ['Class', 'Subject', 'Assessed', 'SA avg', 'DT avg', 'Student Achievement', 'ME', 'ME %', 'EE', 'EE %', 'Below ME', 'ME+ %', 'Descriptor', 'Data status'],
-    ...d.rows.map((r) => [`${r.grade} ${r.section}`, r.subject, r.complete ? r.assessed : '', r.by?.SA?.avg ?? '', r.by?.DT?.avg ?? '', r.achievement ?? '', r.me ?? '', r.mePct ?? '', r.ee ?? '', r.eePct ?? '', r.bme ?? '', r.moaPct ?? '', r.band ? L[r.band] : '', r.complete ? 'Complete' : `Provisional: ${r.reason}`]),
+    ['Table D. Class-subject detail'], ['Class', 'Subject', 'Assessed', 'SA avg', 'DT avg', 'Student Achievement', 'SA ME', 'SA EE', 'DT ME', 'DT EE', 'Combined ME', 'Combined ME %', 'Combined EE', 'Combined EE %', 'Combined Below ME', 'ME+ %', 'Descriptor', 'Data status'],
+    ...d.rows.map((r) => [`${r.grade} ${r.section}`, r.subject, r.complete ? r.assessed : '', r.by?.SA?.avg ?? '', r.by?.DT?.avg ?? '', r.achievement ?? '', r.by?.SA?.me ?? '', r.by?.SA?.ee ?? '', r.by?.DT?.me ?? '', r.by?.DT?.ee ?? '', r.me ?? '', r.mePct ?? '', r.ee ?? '', r.eePct ?? '', r.bme ?? '', r.moaPct ?? '', r.band ? L[r.band] : '', r.complete ? 'Complete' : `Provisional: ${r.reason}`]),
   ]);
 
   return (
@@ -70,16 +71,24 @@ function TeacherReport({ url, snapshotId, teacherId, onBack }) {
               <div><div className="sec-sub">Class-subjects counted</div><span style={{ fontSize: '1.7rem', fontWeight: 700 }}>{d.counted} of {d.assigned}</span></div>
               <div><div className="sec-sub">Data status</div><div style={{ marginTop: 4 }}><Status status={d.status} lowSample={d.lowSample} /></div></div>
             </div>
+            <div className="sec-sub" style={{ marginTop: 10 }}>Data status: <strong>Complete</strong> = every class-subject assigned to this teacher has all its required marks (SA and DT) and is counted. <strong>Provisional</strong> = some assigned class-subjects are left out of the totals because a required assessment has not been uploaded yet (the reason is shown in Table D); the descriptor covers only the counted ones. <strong>No data</strong> = nothing could be counted yet. <strong>Low sample</strong> = fewer than {S.minSample} student-assessments.</div>
             {d.lowSample && <div className="sec-sub" style={{ marginTop: 10 }}>Low sample: fewer than {S.minSample} student-assessments, so treat this descriptor with caution.</div>}
           </div>
 
           <div className="card" style={{ marginBottom: 16 }}>
             <div className="card-title">A. Overall totals</div>
+            <p className="sec-sub" style={{ marginBottom: 8 }}>
+              Every count is made from each student’s mark, and only students who have <strong>both SA and DT</strong> (Early Years: SA) are counted. The SA and DT rows show how those same students did in each assessment separately. The <strong>Combined</strong> row uses each student’s weighted score ({d.basis}) and is what the final descriptor is based on.
+            </p>
             <div className="table-wrap"><table>
-              <thead><tr><th>Student-assessments</th><th>ME</th><th>ME %</th><th>EE</th><th>EE %</th><th>Below ME</th><th>Below ME %</th><th>ME+ %</th></tr></thead>
-              <tbody><tr><td>{T.assessed}</td><td>{T.me}</td><td>{num(T.mePct)}</td><td>{T.ee}</td><td>{num(T.eePct)}</td><td>{T.bme}</td><td>{num(T.bmePct)}</td><td><strong>{num(T.moaPct)}</strong></td></tr></tbody>
+              <thead><tr><th>Based on</th><th>Student-assessments</th><th>ME</th><th>ME %</th><th>EE</th><th>EE %</th><th>Below ME</th><th>Below ME %</th><th>ME+ %</th></tr></thead>
+              <tbody>
+                {['SA', 'DT'].filter((k) => T.by?.[k]).map((k) => { const x = T.by[k]; return (
+                  <tr key={k}><td>{k} only</td><td>{x.assessed}</td><td>{x.me}</td><td>{num(x.mePct)}</td><td>{x.ee}</td><td>{num(x.eePct)}</td><td>{x.bme}</td><td>{num(x.assessed ? Math.round((x.bme / x.assessed) * 1000) / 10 : null)}</td><td>{num(x.moaPct)}</td></tr>); })}
+                <tr style={{ fontWeight: 700, background: 'var(--surface2)' }}><td>Combined (final)</td><td>{T.assessed}</td><td>{T.me}</td><td>{num(T.mePct)}</td><td>{T.ee}</td><td>{num(T.eePct)}</td><td>{T.bme}</td><td>{num(T.bmePct)}</td><td>{num(T.moaPct)}</td></tr>
+              </tbody>
             </table></div>
-            <div className="sec-sub" style={{ marginTop: 6 }}>A student who is taught by this teacher in three subjects counts three times, so these are student-assessments, not students.</div>
+            <div className="sec-sub" style={{ marginTop: 6 }}>A student taught by this teacher in three subjects counts three times, so these are student-assessments, not students.</div>
           </div>
 
           <div className="card" style={{ marginBottom: 16 }}>
@@ -103,13 +112,19 @@ function TeacherReport({ url, snapshotId, teacherId, onBack }) {
           <div className="card" style={{ marginBottom: 16 }}>
             <div className="card-title">D. Class-subject detail</div>
             <div className="table-wrap"><table>
-              <thead><tr><th>Class</th><th>Subject</th><th>Assessed</th><th>SA avg</th><th>DT avg</th><th>Student Achievement</th><th>ME</th><th>ME %</th><th>EE</th><th>EE %</th><th>Below ME</th><th>ME+ %</th><th>Descriptor</th><th>Data status</th></tr></thead>
+              <thead>
+                <tr><th rowSpan={2}>Class</th><th rowSpan={2}>Subject</th><th rowSpan={2}>Assessed</th><th rowSpan={2}>SA avg</th><th rowSpan={2}>DT avg</th><th rowSpan={2}>Student Achievement</th><th colSpan={2} style={{ textAlign: 'center' }}>SA only</th><th colSpan={2} style={{ textAlign: 'center' }}>DT only</th><th colSpan={6} style={{ textAlign: 'center' }}>Combined (final)</th><th rowSpan={2}>Descriptor</th><th rowSpan={2}>Data status</th></tr>
+                <tr><th>ME</th><th>EE</th><th>ME</th><th>EE</th><th>ME</th><th>ME %</th><th>EE</th><th>EE %</th><th>Below ME</th><th>ME+ %</th></tr>
+              </thead>
               <tbody>{d.rows.map((r, i) => (
                 <tr key={i} style={r.complete ? undefined : { opacity: 0.75 }}>
                   <td>{r.grade} {r.section}</td><td>{r.subject}</td>
                   <td>{r.complete ? <>{r.assessed}{r.excluded ? <div className="sec-sub">{r.excluded} excluded</div> : null}</> : '—'}</td>
                   <td>{num(r.by?.SA?.avg)}</td><td>{r.types?.includes('DT') ? num(r.by?.DT?.avg) : <span className="sec-sub">n/a</span>}</td>
-                  <td>{num(r.achievement)}</td><td>{cnt(r.me)}</td><td>{num(r.mePct)}</td><td>{cnt(r.ee)}</td><td>{num(r.eePct)}</td><td>{cnt(r.bme)}</td><td><strong>{num(r.moaPct)}</strong></td>
+                  <td>{num(r.achievement)}</td>
+                  <td>{cnt(r.by?.SA?.me)}</td><td>{cnt(r.by?.SA?.ee)}</td>
+                  <td>{r.types?.includes('DT') ? cnt(r.by?.DT?.me) : <span className="sec-sub">n/a</span>}</td><td>{r.types?.includes('DT') ? cnt(r.by?.DT?.ee) : <span className="sec-sub">n/a</span>}</td>
+                  <td>{cnt(r.me)}</td><td>{num(r.mePct)}</td><td>{cnt(r.ee)}</td><td>{num(r.eePct)}</td><td>{cnt(r.bme)}</td><td><strong>{num(r.moaPct)}</strong></td>
                   <td><Band band={r.band} labels={L} /></td>
                   <td>{r.complete ? <Badge tone="green">Complete</Badge> : <><Badge tone="amber">Provisional</Badge><div className="sec-sub">{r.reason} · left out of totals</div></>}</td>
                 </tr>))}</tbody>
