@@ -2,9 +2,9 @@
 //
 // Rules (Teacher Performance Appraisal Module, v1):
 //   Early Years (Nursery, KG-1, KG-2): SA only (100%).   Grade 1 and above: SA + DT (default 50% / 50%, editable).   IBT is not used.
-//   Each student gets a weighted score from their own SA and DT. A student counts in a class-subject only if every required
-//   assessment has a mark. A class-subject is Complete only when every required assessment has been uploaded; otherwise it is
-//   left out of the totals and flagged Provisional.
+//   Each student gets a weighted score from the assessments they took (a student who missed one is still counted on the other,
+//   with the weights rescaled). A class-subject is Complete only when every required assessment has been uploaded for the class;
+//   otherwise it is left out of the totals and flagged Provisional.
 //   Student bands: below ME (under 60%), ME (60% to below 80%), EE (80% and above).
 //   A teacher's counts are pooled over all Complete class-subjects; the descriptor comes from the share of student-assessments at
 //   ME or above (ME+ %). Percentages are always worked out from raw counts and only rounded for display.
@@ -96,28 +96,29 @@ export function scoreClassSubject(lookups, grade, section, subject, settings) {
   for (const id of ids) {
     const vals = {};
     for (const t of types) { const v = avg(lookups.marks.get(id)?.get(`${t}|${subject}`)); if (v !== null) { vals[t] = v; present[t] = true; } }
-    if (types.every((t) => vals[t] !== undefined)) {
-      const w = types.map((t) => Math.max(0, Number(W[t]) || 0)), tot = w.reduce((a, b) => a + b, 0);
-      counted.push({ vals, score: tot > 0 ? types.reduce((s, t, i) => s + vals[t] * w[i], 0) / tot : avg(types.map((t) => vals[t])) });
+    const have = types.filter((t) => vals[t] !== undefined);
+    if (have.length) {                                                      // counted on whatever they took
+      const w = have.map((t) => Math.max(0, Number(W[t]) || 0)), tot = w.reduce((a, b) => a + b, 0);
+      counted.push({ vals, score: tot > 0 ? have.reduce((s, t, i) => s + vals[t] * w[i], 0) / tot : avg(have.map((t) => vals[t])) });
     }
   }
   const missing = types.filter((t) => !present[t]);
   const base = { roster: ids.length, types, missing, basis: basisText(grade, settings) };
   if (missing.length) {
-    return { ...base, complete: false, hasData: types.some((t) => present[t]), reason: missing.length === types.length ? 'No results uploaded yet' : `${missing.join(', ')} not yet uploaded`, assessed: 0, excluded: 0 };
+    return { ...base, complete: false, hasData: types.some((t) => present[t]), reason: missing.length === types.length ? 'No results uploaded yet' : `${missing.join(', ')} not yet uploaded`, assessed: 0 };
   }
-  if (!counted.length) return { ...base, complete: false, hasData: true, reason: 'No student has all the required marks', assessed: 0, excluded: ids.length };
+  if (!counted.length) return { ...base, complete: false, hasData: true, reason: 'No results uploaded yet', assessed: 0 };
   const n = counted.length;
   const bands = counted.map((c) => studentBand(c.score, settings));
   const ee = bands.filter((b) => b === 'EE').length, me = bands.filter((b) => b === 'ME').length, bme = bands.length - ee - me;
   return {
     ...base, complete: true, hasData: true, reason: null,
-    assessed: n, excluded: ids.length - n,
+    assessed: n,
     // SA and DT on their own (same students as the combined figure): average and ME / EE / below counts for each.
     by: Object.fromEntries(types.map((t) => {
-      const v = counted.map((c) => c.vals[t]);
+      const v = counted.map((c) => c.vals[t]).filter((x) => x !== undefined), k = v.length;
       const e = v.filter((x) => x >= settings.exceeding).length, m = v.filter((x) => x >= settings.meeting && x < settings.exceeding).length;
-      return [t, { avg: round1(safeAvg(v)), me: m, ee: e, bme: n - m - e, mePct: pctOf(m, n), eePct: pctOf(e, n), moaPct: pctOf(m + e, n) }];
+      return [t, { assessed: k, avg: round1(safeAvg(v)), me: m, ee: e, bme: k - m - e, mePct: pctOf(m, k), eePct: pctOf(e, k), moaPct: pctOf(m + e, k) }];
     })),
     scoreSum: counted.reduce((s, c) => s + c.score, 0),
     achievement: round1(safeAvg(counted.map((c) => c.score))),
@@ -136,8 +137,8 @@ export function pool(rows, settings) {
   for (const t of ['SA', 'DT']) {
     const L = c.filter((r) => r.by?.[t]);
     if (!L.length) continue;
-    const a = L.reduce((s, r) => s + r.assessed, 0), m = L.reduce((s, r) => s + r.by[t].me, 0), e = L.reduce((s, r) => s + r.by[t].ee, 0);
-    by[t] = { assessed: a, me: m, ee: e, bme: a - m - e, mePct: pctOf(m, a), eePct: pctOf(e, a), moaPct: pctOf(m + e, a), avg: round1(L.reduce((s, r) => s + r.by[t].avg * r.assessed, 0) / a) };
+    const a = L.reduce((s, r) => s + r.by[t].assessed, 0), m = L.reduce((s, r) => s + r.by[t].me, 0), e = L.reduce((s, r) => s + r.by[t].ee, 0);
+    by[t] = { assessed: a, me: m, ee: e, bme: a - m - e, mePct: pctOf(m, a), eePct: pctOf(e, a), moaPct: pctOf(m + e, a), avg: round1(L.reduce((s, r) => s + r.by[t].avg * r.by[t].assessed, 0) / a) };
   }
   return {
     assessed: n, me, ee, bme, rows: c.length, by,
@@ -196,7 +197,7 @@ export const CLASS_SUBJECTS = ['English', 'Hindi', 'Maths', 'Science', 'Urdu', '
 
 // One percentage per student who has results in this subject.
 //   kind 'DT' | 'SA'  -> the student's average over the chosen numbered assessment (number 'all' = every one, averaged)
-//   kind 'APPRAISAL'  -> the student's weighted score; only students with every required assessment are counted
+//   kind 'APPRAISAL'  -> the student's weighted score over the assessments they took (a missed one is simply not counted)
 export function studentPercents(lookups, grade, section, subject, { kind, number = 'all', settings }) {
   const ids = lookups.roster.get(`${grade}|${section}`) || [];
   const out = [];
@@ -212,10 +213,10 @@ export function studentPercents(lookups, grade, section, subject, { kind, number
       if (v !== null) out.push(v);
     } else {
       const types = typesFor(grade), W = weightsFor(grade, settings);
-      const vals = types.map((t) => typeAvg(id, t));
-      if (vals.some((v) => v === null)) continue;
-      const w = types.map((t) => Math.max(0, Number(W[t]) || 0)), tot = w.reduce((a, b) => a + b, 0);
-      out.push(tot > 0 ? vals.reduce((sum, v, i) => sum + v * w[i], 0) / tot : avg(vals));
+      const have = types.map((t) => [t, typeAvg(id, t)]).filter(([, v]) => v !== null);
+      if (!have.length) continue;                                           // counted on whatever they took
+      const w = have.map(([t]) => Math.max(0, Number(W[t]) || 0)), tot = w.reduce((a, b) => a + b, 0);
+      out.push(tot > 0 ? have.reduce((sum, [, v], i) => sum + v * w[i], 0) / tot : avg(have.map(([, v]) => v)));
     }
   }
   return out;
