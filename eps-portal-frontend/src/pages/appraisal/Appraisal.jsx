@@ -102,7 +102,7 @@ function TeacherReport({ url, snapshotId, teacherId, onBack }) {
           <div className="card" style={{ marginBottom: 16 }}>
             <div className="card-title">A. Overall totals</div>
             <p className="sec-sub" style={{ marginBottom: 8 }}>
-              Every count is made from each student’s mark, and only students who have <strong>both SA and DT</strong> (Early Years: SA) are counted. The SA and DT rows show how those same students did in each assessment separately. The <strong>Combined</strong> row uses each student’s weighted score ({d.basis}) and is what the final descriptor is based on.
+              Every student is counted on the assessments they took. If a student missed one (for example SA but wrote DT), that student still counts on the other. The SA row counts everyone who took SA, the DT row everyone who took DT, and the <strong>Combined</strong> row counts each student once using their weighted score ({d.basis}; a missed assessment is left out and the weights rescaled). The final descriptor is based on the Combined row.
             </p>
             <div className="table-wrap"><table>
               <thead><tr><th>Based on</th><th>Student-assessments</th><th>ME</th><th>ME %</th><th>EE</th><th>EE %</th><th>Below ME</th><th>Below ME %</th><th>ME+ %</th></tr></thead>
@@ -143,7 +143,7 @@ function TeacherReport({ url, snapshotId, teacherId, onBack }) {
               <tbody>{d.rows.map((r, i) => (
                 <tr key={i} style={r.complete ? undefined : { opacity: 0.75 }}>
                   <td>{r.grade} {r.section}</td><td>{r.subject}</td>
-                  <td>{r.complete ? <>{r.assessed}{r.excluded ? <div className="sec-sub">{r.excluded} excluded</div> : null}</> : '—'}</td>
+                  <td>{r.complete ? r.assessed : '—'}</td>
                   <td>{num(r.by?.SA?.avg)}</td><td>{r.types?.includes('DT') ? num(r.by?.DT?.avg) : <span className="sec-sub">n/a</span>}</td>
                   <td>{num(r.achievement)}</td>
                   <td>{cnt(r.by?.SA?.me)}</td><td>{cnt(r.by?.SA?.ee)}</td>
