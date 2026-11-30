@@ -62,8 +62,8 @@ const strandMap = (req, grade) => {
 };
 
 const studentsOf = (grade, section) =>
-  User.find({ role: ROLES.STUDENT, grade, ...(section ? { section } : {}) }).sort({ name: 1 }).select('name username section').lean();
-const asStudent = (u) => ({ id: String(u._id), name: u.name, username: u.username, section: u.section || '' });
+  User.find({ role: ROLES.STUDENT, grade, ...(section ? { section } : {}) }).sort({ name: 1 }).select('name email section').lean();
+const asStudent = (u) => ({ id: String(u._id), name: u.name, email: u.email || '', section: u.section || '' });
 
 // Sheets for this slot, one per strand (or one with strand null). A sheet for the whole grade (section null) or this
 // section; the section-specific one wins. Returns { [strandOrNull]: sheetDoc }.
@@ -231,24 +231,20 @@ router.put('/:kind/bulk', staff, wrap(async (req, res) => {
     ? req.body.rows.slice(0, 1000)
     : [];
 
-  const byUsername = new Map(
-    (
-      await studentsOf(
-        base.grade,
-        base.section
-      )
-    ).map((u) => [
-      u.username,
-      String(u._id)
-    ])
-  );
+  // Students are matched by their school email (their login).
+  const byEmail = new Map();
+  for (const u of await studentsOf(base.grade, base.section)) {
+    if (u.email) byEmail.set(String(u.email).trim().toLowerCase(), String(u._id));
+  }
 
   const columns = columnsFor(req.cfg);
 
+  // Only columns that have at least one mark are used. Empty columns are ignored and need no maximum.
+  const hasMark = (v) => v !== undefined && v !== null && String(v).trim() !== '';
   const inFile = [
     ...new Set(
       rows.flatMap((r) =>
-        Object.keys(r.marks || {})
+        Object.entries(r.marks || {}).filter(([, v]) => hasMark(v)).map(([k]) => k)
       )
     ),
   ]
@@ -263,7 +259,7 @@ router.put('/:kind/bulk', staff, wrap(async (req, res) => {
 
   if (!inFile.length) {
     throw bad(
-      `No mark columns recognised. Expected headers like: username,${columns
+      `The file has no marks in it. Expected headers like: email,${columns
         .slice(0, 3)
         .map((c) => c.key)
         .join(',')}`
@@ -340,15 +336,15 @@ router.put('/:kind/bulk', staff, wrap(async (req, res) => {
     sheet.maxMarks = max;
 
     for (const row of rows) {
-      const username =
-        str(row.username);
+      const who =
+        str(row.email);
 
       const id =
-        byUsername.get(username);
+        byEmail.get(who.toLowerCase());
 
       if (!id) {
-        if (username) {
-          unknownUsers.add(username);
+        if (who) {
+          unknownUsers.add(who);
         }
 
         continue;
