@@ -419,7 +419,7 @@ export default function MarksEntry() {
                               fontSize: '.72rem',
                             }}
                           >
-                            {s.username}
+                            {s.email}
                           </div>
                         </td>
 
@@ -497,7 +497,7 @@ export default function MarksEntry() {
                             fontSize: '.72rem',
                           }}
                         >
-                          {s.username}
+                          {s.email}
                         </div>
                       </td>
 
