@@ -43,6 +43,9 @@ export default function MarksUpload() {
   // One column per strand for strand-based subjects, otherwise one per subject.
   const detected = parsed ? columns.filter((c) => parsed.keys.includes(c.key)) : [];
 
+  // Only columns that have at least one mark need a maximum. Empty columns are ignored.
+  const used = parsed ? detected.filter((c) => parsed.records.some((r) => String(r[c.key] ?? '').trim() !== '')) : [];
+
   const onFile = async (e) => {
     const file = e.target.files[0];
     setResult(null);
@@ -60,8 +63,8 @@ export default function MarksUpload() {
 
     const { keys, records } = toRecords(parseCsv(await file.text()));
 
-    if (!keys.includes('username')) {
-      flash('The file needs a "username" column.', 'error');
+    if (!keys.includes('email')) {
+      flash('The file needs an "email" column.', 'error');
       setParsed(null);
       return;
     }
@@ -81,8 +84,8 @@ export default function MarksUpload() {
       );
 
       downloadCsv(`${kind}_marks_template.csv`, [
-        ['username', ...columns.map((c) => c.key)],
-        ...d.students.map((s) => [s.username, ...columns.map(() => '')]),
+        ['email', 'name', ...columns.map((c) => c.key)],
+        ...d.students.map((s) => [s.email, s.name, ...columns.map(() => '')]),
       ]);
     } catch (err) {
       flash(err.message, 'error');
@@ -90,8 +93,13 @@ export default function MarksUpload() {
   };
 
   const upload = async () => {
-    // Maximum marks must be entered for every column detected in the CSV.
-    const missingMax = detected.filter(
+    if (used.length === 0) {
+      flash('The file has no marks in it. Fill in at least one mark column.', 'error');
+      return;
+    }
+
+    // Maximum marks must be entered for every column that has marks in the CSV.
+    const missingMax = used.filter(
       (c) => maxBy[c.key] === undefined || maxBy[c.key] === '' || Number(maxBy[c.key]) <= 0
     );
 
@@ -101,7 +109,7 @@ export default function MarksUpload() {
     }
 
     // Maximum marks use 0.5 increments.
-    const invalidMax = detected.filter((c) => {
+    const invalidMax = used.filter((c) => {
       const value = Number(maxBy[c.key]);
       return !Number.isFinite(value) || value <= 0 || !Number.isInteger(value * 2);
     });
@@ -120,11 +128,11 @@ export default function MarksUpload() {
         number,
 
         // Exactly what the teacher entered. No automatic default.
-        maxMarks: Object.fromEntries(detected.map((c) => [c.key, Number(maxBy[c.key])])),
+        maxMarks: Object.fromEntries(used.map((c) => [c.key, Number(maxBy[c.key])])),
 
         rows: parsed.records.map((rec) => ({
-          username: rec.username,
-          marks: Object.fromEntries(detected.map((c) => [c.key, rec[c.key]])),
+          email: rec.email || '',
+          marks: Object.fromEntries(used.map((c) => [c.key, rec[c.key]])),
         })),
       });
 
@@ -199,9 +207,9 @@ export default function MarksUpload() {
 
         {/* CSV INFORMATION */}
         <p className="sec-sub" style={{ margin: '4px 0 12px' }}>
-          One row per student: <code>username</code> then one column per subject. English, Hindi, Urdu and Maths (in FA
+          One row per student: <code>email</code> (the student’s school email) then one column per subject. English, Hindi, Urdu and Maths (in FA
           and SA) have one column per strand, for example <code>english - reading</code>. Click{' '}
-          <strong>Download template</strong> to get every header. Leave a cell empty to skip it. Only students in the
+          <strong>Download template</strong> to get every header. Leave a cell empty to skip it. Columns with no marks at all are ignored, so you only enter a maximum for subjects you are uploading. Only students in the
           chosen grade{sec ? ' and section' : ''} are matched.
         </p>
 
@@ -259,7 +267,7 @@ export default function MarksUpload() {
 
             {detected.length === 0 ? (
               <div className="alert alert-error">
-                No mark columns recognised. Expected headers like: username,
+                No mark columns recognised. Expected headers like: email,
                 {columns.slice(0, 3).map((c) => c.key).join(', ')} … Download the template for the full list.
               </div>
             ) : (
@@ -279,7 +287,7 @@ export default function MarksUpload() {
 
             {result.unknownUsers && result.unknownUsers.length > 0 && (
               <div className="alert alert-error">
-                Usernames not found in {g}
+                Emails not found in {g}
                 {sec ? ` ${sec}` : ''}: {result.unknownUsers.slice(0, 20).join(', ')}
                 {result.unknownUsers.length > 20 ? '…' : ''}
               </div>
